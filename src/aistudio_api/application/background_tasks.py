@@ -143,6 +143,13 @@ async def auto_refresh_tiers(
     }
 
 
+def _log_session_probe(trigger: str, reason: str) -> None:
+    # Probe errors can contain URLs or exception text. Emit only known labels.
+    result = reason if reason in {"ok", "signed_out", "no_cookies"} else "inconclusive"
+    health = {"ok": "1", "signed_out": "0", "no_cookies": "0"}.get(result, "unknown")
+    logger.info("PG_DIAG probe trigger=%s alive=%s result=%s", trigger, health, result)
+
+
 async def cookie_rotation_loop(
     account_store: AccountStore,
     account_service: AccountService,
@@ -203,13 +210,14 @@ async def cookie_rotation_loop(
                     ):
                         continue
                     if status_code == 401:
-                        alive, _ = await account_prober.probe_aistudio_session(
+                        alive, reason = await account_prober.probe_aistudio_session(
                             cdict, client=rot_client
                         )
                         if not account_service.is_cookie_generation_current(
                             acc.id, cookie_id
                         ):
                             continue
+                        _log_session_probe("http401", reason)
                         if not alive:
                             rotator.record_session_expired(acc.id)
                         continue
@@ -225,7 +233,7 @@ async def cookie_rotation_loop(
                         and after_ts
                         and before_ts == after_ts
                     ):
-                        alive, _ = await account_prober.probe_aistudio_session(
+                        alive, reason = await account_prober.probe_aistudio_session(
                             new_cdict if isinstance(new_cdict, dict) else cdict,
                             client=rot_client,
                         )
@@ -233,10 +241,11 @@ async def cookie_rotation_loop(
                             acc.id, cookie_id
                         ):
                             continue
+                        _log_session_probe("http200_unchanged", reason)
                         if not alive:
                             rotator.record_session_expired(acc.id)
         except asyncio.CancelledError:
             break
-        except Exception as e:
-            logger.debug("后台 Cookie 轮换巡检异常: %s", e)
+        except Exception:
+            logger.warning("PG_DIAG rotation_loop exception=1")
         await sleep_fn(60.0)

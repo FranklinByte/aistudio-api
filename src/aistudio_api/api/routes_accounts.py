@@ -285,15 +285,26 @@ async def rotate_account_cookies(
     gateway_session = runtime_state.client.session if runtime_state.client else None
     res = await account_service.rotate_account_cookies(account_id, gateway_session)
     ok = bool(res.get("ok"))
-    if ok and runtime_state.rotator:
-        runtime_state.rotator.clear_cooldown(account_id)
+    # A rotation response is not a login check. In particular, HTTP 200 must
+    # not reset an expired session or all of the account's quota cooldowns.
+    if res.get("stale"):
+        outcome = "stale"
+    elif res.get("skipped"):
+        outcome = "skipped"
+    elif not ok:
+        outcome = "failed"
+    elif res.get("updated"):
+        outcome = "changed"
+    else:
+        outcome = "unchanged"
     return {
         "ok": ok,
+        "outcome": outcome,
         "account_id": account_id,
         "status": res.get("status", 0),
         "updated": res.get("updated", []),
         "skipped": res.get("skipped"),
-        "error": res.get("error"),
+        "error": "Rotation request failed" if res.get("error") else None,
     }
 
 

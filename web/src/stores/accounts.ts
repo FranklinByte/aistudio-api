@@ -342,17 +342,19 @@ export const useAccountsStore = defineStore('accounts', () => {
   async function rotateAccountCookies(id: string) {
     const toast = useToastStore()
     const res = await runStoreAction(() => accountsApi.rotateCookies(id), {
-      fallbackError: 'Cookie 续期失败',
+      fallbackError: 'Cookie 轮换请求失败',
       onSuccess: (rotated) => {
-        if (rotated.ok) {
-          const updatedCount = rotated.updated?.length || 0
-          toast.success(
-            updatedCount > 0
-              ? `Cookie 续期完成，已更新 ${updatedCount} 项`
-              : 'Cookie 探活正常，无需轮换',
-          )
+        // The endpoint reports the HTTP result and changes, not session health.
+        if (rotated.outcome === 'stale') {
+          toast.info('账号凭据已更换，本次轮换结果已忽略')
+        } else if (rotated.skipped || rotated.outcome === 'skipped') {
+          toast.info('本次未发起轮换，无法确认续期')
+        } else if (!rotated.ok) {
+          toast.error(rotated.status ? `Cookie 轮换请求失败（HTTP ${rotated.status}）` : 'Cookie 轮换请求失败')
+        } else if (!rotated.updated?.length) {
+          toast.warning('未检测到 Cookie 更新，无法确认续期')
         } else {
-          toast.error(rotated.error || `Cookie 续期失败 (status=${rotated.status})`)
+          toast.info(`检测到 ${rotated.updated.length} 项 Cookie 变化，尚未验证登录状态`)
         }
       },
       refresh: 'all',

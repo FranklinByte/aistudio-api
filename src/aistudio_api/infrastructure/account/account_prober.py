@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ from aistudio_api.infrastructure.account.benefit_tier import (
 )
 from aistudio_api.infrastructure.account.cookie_codec import (
     DEFAULT_BROWSER_USER_AGENT,
+    ROTATING_SESSION_COOKIE_NAMES,
     apply_set_cookies,
     build_makersuite_headers,
     filter_minimal_cookies,
@@ -242,6 +244,29 @@ async def probe_aistudio_session(
         return True, f"probe_error:{e}"
 
 
+def _response_kind(response: httpx.Response) -> str:
+    """Classify a completed response without logging its contents or headers."""
+    import httpx
+
+    try:
+        body = response.content
+    except httpx.ResponseNotRead:
+        return "unread"
+    if not body:
+        return "empty"
+    if len(body) > 65536:
+        return "large"
+    if response.headers.get("content-type", "").lower().startswith("text/html"):
+        return "html"
+    try:
+        data: object = json.loads(body)
+    except (ValueError, RecursionError, OverflowError):
+        return "other"
+    if isinstance(data, dict) and data.get("error"):
+        return "json_error"
+    return "json"
+
+
 async def rotate_google_cookies(
     cookies: dict[str, str],
     *,
@@ -251,7 +276,7 @@ async def rotate_google_cookies(
 ) -> dict[str, object]:
     """调用 accounts.google.com/RotateCookies 刷新短效滚动凭据 (__Secure-1PSIDTS / SIDCC)。
 
-    若调用成功，原地更新传入的 cookies 字典并返回 {"ok": True, "status": 200, "updated": [...]}。
+    ok 仅表示 HTTP 200。updated 记录观察到的变化，两者均不能证明会话已续期。
     """
     if not cookies:
         return {"ok": False, "status": 0, "updated": []}
@@ -267,6 +292,7 @@ async def rotate_google_cookies(
         )
     )
     if not has_rotation_seed:
+        logger.info("PG_DIAG rotate skipped=missing_seed")
         return {"ok": False, "status": 0, "updated": [], "skipped": "missing_seed"}
 
     import httpx
@@ -296,6 +322,15 @@ async def rotate_google_cookies(
         )
         set_cookies = resp.headers.get_list("set-cookie")
         updated = apply_set_cookies(cookies, set_cookies)
+        logger.info(
+            "PG_DIAG rotate http=%d set_headers=%d changed=%d ts_changed=%d rolling_changed=%d body_kind=%s",
+            resp.status_code,
+            len(set_cookies),
+            len(updated),
+            int(any(k in updated for k in ("__Secure-1PSIDTS", "__Secure-3PSIDTS"))),
+            len(set(updated).intersection(ROTATING_SESSION_COOKIE_NAMES)),
+            _response_kind(resp),
+        )
         return {
             "ok": resp.status_code == 200,
             "status": resp.status_code,
@@ -310,7 +345,7 @@ async def rotate_google_cookies(
         ) as new_client:
             return await _do_rotate(new_client)
     except Exception as e:
-        logger.debug("请求 RotateCookies 失败: %s", e)
+        logger.warning("PG_DIAG rotate transport_error=1")
         return {"ok": False, "status": 0, "updated": [], "error": str(e)}
 
 

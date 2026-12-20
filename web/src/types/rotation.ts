@@ -41,6 +41,7 @@ export interface AccountRotationStats {
   last_rate_limited?: string | null
   is_available?: boolean
   session_expired?: boolean
+  last_session_expired?: string | null
   auth_errors?: number
   cooldown_remaining?: number
   last_limit_dimension?: string

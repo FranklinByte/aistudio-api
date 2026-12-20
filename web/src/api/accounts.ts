@@ -94,6 +94,7 @@ export const accountsApi = {
 
   rotateCookies(id: string): Promise<{
     ok: boolean
+    outcome?: 'stale' | 'skipped' | 'failed' | 'changed' | 'unchanged'
     account_id: string
     status: number
     updated: string[]

@@ -237,6 +237,13 @@ class AccountRotator:
                 ),
                 "is_available": account.enabled and stats.is_available(),
                 "session_expired": stats.session_expired,
+                "last_session_expired": (
+                    datetime.fromtimestamp(
+                        stats.last_session_expired, tz=UTC
+                    ).isoformat()
+                    if stats.session_expired and stats.last_session_expired
+                    else None
+                ),
                 "auth_errors": stats.auth_errors,
                 "cooldown_remaining": (
                     max(model_cooldowns_dict.values(), default=0)

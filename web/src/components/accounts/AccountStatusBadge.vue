@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { AccountWithStats } from '@/types/accounts.ts'
 import { CheckCircle2, Clock, AlertCircle } from 'lucide-vue-next'
-import { formatCooldown, formatRateLimitTag } from '@/utils/format.ts'
+import { formatCooldown, formatDate, formatRateLimitTag } from '@/utils/format.ts'
 
 const props = defineProps<{
   account: AccountWithStats
@@ -41,10 +41,16 @@ const cooldownTooltip = computed(() => {
   <div
     v-else-if="account.session_expired"
     class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200"
-    title="该账号登录态已失效，已被系统禁用。更新 Cookie 凭据后可点击恢复。"
+    title="该账号已暂停调用。时间为系统检测到失效的时间，按浏览器时区显示。"
   >
     <AlertCircle class="w-3 h-3 text-rose-600" />
     <span>登录态失效</span>
+    <time
+      v-if="account.last_session_expired"
+      :datetime="account.last_session_expired"
+    >
+      {{ formatDate(account.last_session_expired, { withSeconds: true }) }}
+    </time>
   </div>
   <div
     v-else-if="active"
