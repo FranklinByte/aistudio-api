@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from typing import TYPE_CHECKING
 
@@ -16,6 +15,10 @@ from aistudio_api.infrastructure.account.cookie_codec import (
     build_makersuite_headers,
     filter_minimal_cookies,
     parse_raw_cookies,
+)
+from aistudio_api.infrastructure.account.response_diagnostics import (
+    redirect_category,
+    summarize_response,
 )
 from aistudio_api.infrastructure.utils.common import mask_email
 from aistudio_api.infrastructure.utils.logger import get_logger
@@ -224,6 +227,11 @@ async def probe_aistudio_session(
         )
         if 300 <= resp.status_code < 400:
             loc = resp.headers.get("location") or ""
+            logger.info(
+                "PG_DIAG session_check http=%d destination=%s",
+                resp.status_code,
+                redirect_category(loc),
+            )
             if re.search(
                 r"/welcome\b|ServiceLogin|accounts\.google\.com", loc, re.IGNORECASE
             ):
@@ -242,29 +250,6 @@ async def probe_aistudio_session(
             return await _do_probe(new_client)
     except Exception as e:
         return True, f"probe_error:{e}"
-
-
-def _response_kind(response: httpx.Response) -> str:
-    """Classify a completed response without logging its contents or headers."""
-    import httpx
-
-    try:
-        body = response.content
-    except httpx.ResponseNotRead:
-        return "unread"
-    if not body:
-        return "empty"
-    if len(body) > 65536:
-        return "large"
-    if response.headers.get("content-type", "").lower().startswith("text/html"):
-        return "html"
-    try:
-        data: object = json.loads(body)
-    except (ValueError, RecursionError, OverflowError):
-        return "other"
-    if isinstance(data, dict) and data.get("error"):
-        return "json_error"
-    return "json"
 
 
 async def rotate_google_cookies(
@@ -322,14 +307,16 @@ async def rotate_google_cookies(
         )
         set_cookies = resp.headers.get_list("set-cookie")
         updated = apply_set_cookies(cookies, set_cookies)
+        summary = summarize_response(resp)
         logger.info(
-            "PG_DIAG rotate http=%d set_headers=%d changed=%d ts_changed=%d rolling_changed=%d body_kind=%s",
+            "PG_DIAG rotate http=%d set_headers=%d changed=%d ts_changed=%d rolling_changed=%d "
+            "body_kind=%s media=%s body_bytes=%d xssi=%d frame=%s shape=%s signal=%s",
             resp.status_code,
             len(set_cookies),
             len(updated),
             int(any(k in updated for k in ("__Secure-1PSIDTS", "__Secure-3PSIDTS"))),
             len(set(updated).intersection(ROTATING_SESSION_COOKIE_NAMES)),
-            _response_kind(resp),
+            *summary,
         )
         return {
             "ok": resp.status_code == 200,
